@@ -2,15 +2,70 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
-    <UseWindowsForms>true</UseWindowsForms>
+    <!-- Cross-platform by default. Windows builds (built on Windows, or with -r win-*) also get the
+         Windows Portable Devices backend, so Windows users don't need extra software. -->
+    <TargetFramework>net11.0</TargetFramework>
+    <TargetFramework Condition="$([MSBuild]::IsOSPlatform('Windows')) Or $(RuntimeIdentifier.StartsWith('win'))">net11.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>iPhonePhotoTransfer</AssemblyName>
+    <ApplicationTitle>iPhone Photo Transfer</ApplicationTitle>
+    <BuiltInComInteropSupport Condition="'$(TargetFramework)' == 'net11.0-windows'">true</BuiltInComInteropSupport>
+    <!-- Icon of the Windows .exe in Explorer and the taskbar. -->
+    <ApplicationIcon>Assets/AppIcon.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <!-- Publishing (dotnet publish -c Release -r <rid>) makes one small, self-contained file:
+       .NET is bundled, unused code is trimmed away, and the result is compressed. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- Not trimmed on Windows: the WPD backend (MediaDevices) uses COM interop, which trimming disables. -->
+    <PublishTrimmed Condition="'$(TargetFramework)' != 'net11.0-windows'">true</PublishTrimmed>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Window icon at runtime (title bar on Windows/Linux, Dock when run with dotnet run). -->
+    <EmbeddedResource Include="Assets/AppIcon.png" LogicalName="AppIcon.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.23" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0-windows'">
     <PackageReference Include="MediaDevices" Version="1.10.0" />
   </ItemGroup>
+
+  <!-- macOS: Finder opens a bare executable through Terminal. Publishing for osx-* therefore wraps the
+       output in "iPhone Photo Transfer.app" (which opens like any Mac app, with no Terminal window),
+       signs it ad hoc (required on Apple Silicon), and zips it for sharing. -->
+  <Target Name="BundleMacApp" AfterTargets="Publish" Condition="$(RuntimeIdentifier.StartsWith('osx'))">
+    <PropertyGroup>
+      <MacAppDir>$(PublishDir)iPhone Photo Transfer.app</MacAppDir>
+      <MacAppZip>$(PublishDir)iPhonePhotoTransfer-$(RuntimeIdentifier).zip</MacAppZip>
+    </PropertyGroup>
+    <ItemGroup>
+      <_MacPublishedFile Include="$(PublishDir)*" Exclude="$(MacAppZip)" />
+    </ItemGroup>
+    <RemoveDir Directories="$(MacAppDir)" />
+    <Delete Files="$(MacAppZip)" />
+    <Move SourceFiles="@(_MacPublishedFile)" DestinationFolder="$(MacAppDir)/Contents/MacOS" />
+    <Copy SourceFiles="Packaging/macOS/Info.plist" DestinationFolder="$(MacAppDir)/Contents" />
+    <Copy SourceFiles="Packaging/macOS/AppIcon.icns" DestinationFolder="$(MacAppDir)/Contents/Resources" />
+    <Exec Condition="$([MSBuild]::IsOSPlatform('OSX'))" Command="codesign --force --deep --sign - &quot;$(MacAppDir)&quot;" />
+    <Exec Condition="$([MSBuild]::IsOSPlatform('OSX'))" Command="ditto -c -k --keepParent &quot;$(MacAppDir)&quot; &quot;$(MacAppZip)&quot;" />
+    <Warning Condition="!$([MSBuild]::IsOSPlatform('OSX'))" Text="The .app was built but not signed or zipped: that needs a Mac. Apple Silicon Macs won't open an unsigned app." />
+    <Message Importance="high" Text="macOS app: $(MacAppDir)" />
+  </Target>
 
 </Project>
